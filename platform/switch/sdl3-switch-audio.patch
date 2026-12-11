@@ -1,0 +1,71 @@
+diff --git a/src/audio/switch/SDL_switchaudio.c b/src/audio/switch/SDL_switchaudio.c
+index 3719c7e..01e6176 100644
+--- a/src/audio/switch/SDL_switchaudio.c
++++ b/src/audio/switch/SDL_switchaudio.c
+@@ -85,6 +85,7 @@ static bool SWITCHAUDIO_OpenDevice(SDL_AudioDevice *device)
+     }
+     SDL_memset(device->hidden->mixbuf, device->silence_value, device->buffer_size);
+     device->hidden->next = 0;
++    device->hidden->queued = 0;
+ 
+     return true;
+ 
+@@ -128,16 +129,33 @@ static bool SWITCHAUDIO_PlayDevice(SDL_AudioDevice *device, const Uint8 *buffer,
+     if (R_FAILED(audoutAppendAudioOutBuffer(b))) {
+         return SDL_SetError("audoutAppendAudioOutBuffer() failed");
+     }
++    device->hidden->queued++;
+     return true;
+ }
+ 
++/* SDL's audio thread submits a buffer and then calls this before filling the
++   next one. Waiting for a buffer to finish every time leaves AUDOUT with one
++   queued buffer, so it runs dry for a moment after each one (a crackle every
++   21 ms). Wait only while every pool buffer is still queued: the next pool
++   slot is then the oldest submission, already released (AUDOUT plays and
++   releases in order). */
+ static bool SWITCHAUDIO_WaitDevice(SDL_AudioDevice *device)
+ {
+     AudioOutBuffer *released = NULL;
+     u32 released_count = 0;
+-    (void)device;
+-    if (R_FAILED(audoutWaitPlayFinish(&released, &released_count, UINT64_MAX))) {
+-        return SDL_SetError("audoutWaitPlayFinish() failed");
++    while (device->hidden->queued > 0 &&
++           R_SUCCEEDED(audoutGetReleasedAudioOutBuffer(&released, &released_count)) && released_count > 0) {
++        device->hidden->queued -= (int)released_count;
++    }
++    while (device->hidden->queued >= NUM_AUDIO_BUFFERS) {
++        released_count = 0;
++        if (R_FAILED(audoutWaitPlayFinish(&released, &released_count, UINT64_MAX))) {
++            return SDL_SetError("audoutWaitPlayFinish() failed");
++        }
++        device->hidden->queued -= (int)released_count;
++    }
++    if (device->hidden->queued < 0) {
++        device->hidden->queued = 0;
+     }
+     return true;
+ }
+diff --git a/src/audio/switch/SDL_switchaudio.h b/src/audio/switch/SDL_switchaudio.h
+index 185568c..7cb920d 100644
+--- a/src/audio/switch/SDL_switchaudio.h
++++ b/src/audio/switch/SDL_switchaudio.h
+@@ -26,13 +26,16 @@
+ 
+ #include <switch.h>
+ 
+-#define NUM_AUDIO_BUFFERS 2
++// Buffers kept queued in AUDOUT (one device period each, 1024 frames at
++// 48 kHz): SDL's audio thread fills the next one while the others play.
++#define NUM_AUDIO_BUFFERS 3
+ 
+ struct SDL_PrivateAudioData
+ {
+     Uint8 *mixbuf;                            // buffer SDL fills each iteration
+     AudioOutBuffer buffers[NUM_AUDIO_BUFFERS]; // libnx AUDOUT buffer pool
+     int next;                                  // next pool slot to submit
++    int queued;                                // submitted and not yet released
+ };
+ 
+ #endif // SDL_switchaudio_h_

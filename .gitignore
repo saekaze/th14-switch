@@ -1,0 +1,22 @@
+# upstream sources and SDL are fetched at build time, never committed
+upstream/
+ext/
+# build trees and products
+build/
+build-*/
+*.nro
+*.nro.sha256
+*.nacp
+*.elf
+# game data must never be committed
+th14.dat
+thbgm.dat
+msgothic.ttc
+msgothic.ttf
+th14.cfg
+scoreth14.dat
+replay/
+shaders.txt
+*.log
+*.ppm
+*.bmp

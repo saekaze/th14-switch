@@ -1,0 +1,6 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# Patches keep their exact bytes.
+*.patch -text
+*.jpg binary

@@ -1,0 +1,47 @@
+diff --git a/src/thread/pthread/SDL_systhread.c b/src/thread/pthread/SDL_systhread.c
+index 8b977e2..4e6be34 100644
+--- a/src/thread/pthread/SDL_systhread.c
++++ b/src/thread/pthread/SDL_systhread.c
+@@ -21,6 +21,11 @@
+ #include "SDL_internal.h"
+ 
+ #include <pthread.h>
++#ifdef SDL_PLATFORM_SWITCH
++#include <switch/types.h>
++#include <switch/result.h>
++#include <switch/kernel/svc.h>
++#endif
+ 
+ #ifdef HAVE_PTHREAD_NP_H
+ #include <pthread_np.h>
+@@ -185,8 +190,28 @@ SDL_ThreadID SDL_GetCurrentThreadID(void)
+ 
+ bool SDL_SYS_SetThreadPriority(SDL_ThreadPriority priority)
+ {
+-#if defined(SDL_PLATFORM_RISCOS) || defined(SDL_PLATFORM_SWITCH)
+-    // RISC OS / Switch (libnx): pthread scheduler priority APIs are unavailable
++#if defined(SDL_PLATFORM_SWITCH)
++    /* Switch (libnx): new threads start on the creating thread's core at its
++       priority, and Horizon does not share a core between threads of equal
++       priority, so a busy game thread starves the audio thread. High and
++       time-critical threads move to another core the process may use and run
++       one step above their current priority. */
++    if (priority >= SDL_THREAD_PRIORITY_HIGH) {
++        u64 cores = 0;
++        s32 current = 0x2C;
++        if (R_SUCCEEDED(svcGetInfo(&cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0))) {
++            const int core = (cores & 2) ? 1 : (cores & 4) ? 2 : -1;
++            if (core >= 0) {
++                svcSetThreadCoreMask(CUR_THREAD_HANDLE, core, 1u << core);
++            }
++        }
++        if (R_SUCCEEDED(svcGetThreadPriority(&current, CUR_THREAD_HANDLE)) && current > 0x20) {
++            svcSetThreadPriority(CUR_THREAD_HANDLE, current - 1);
++        }
++    }
++    return true;
++#elif defined(SDL_PLATFORM_RISCOS)
++    // RISC OS: pthread scheduler priority APIs are unavailable
+     return true;
+ #else
+     struct sched_param sched;
